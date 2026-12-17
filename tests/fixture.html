@@ -1,0 +1,126 @@
+<!doctype html><meta charset="utf-8" />
+<link href="pm.css" rel="stylesheet" /><style>
+  body {
+    font: 22px/1.45 sans-serif;
+    padding: 14px;
+    --color-text-tertiary: #53565f;
+  }
+  .ProseMirror {
+    border: 1px solid #aaa;
+    border-radius: 12px;
+    padding: 16px;
+    white-space: pre-wrap;
+    outline: none;
+  }
+  .ProseMirror p {
+    position: relative;
+    margin: 0;
+  }
+  .placeholder:before {
+    color: #868686;
+  }
+  .ProseMirror-separator {
+    width: 0 !important;
+    height: 0 !important;
+    display: inline !important;
+  }
+  .ProseMirror-widget {
+    user-select: none;
+  }
+</style>
+<div id="root"></div>
+<script src="pm.js"></script>
+<script>
+  const cache = {};
+  function req(k) {
+    if (cache[k]) return cache[k];
+    const obj = (cache[k] = {});
+    if (modules[k]) modules[k]({}, obj, req);
+    return obj;
+  }
+  req.j = "348410";
+  req.d = (t, gs, vs) => {
+    for (let k in gs) Object.defineProperty(t, k, { get: gs[k] });
+    Object.assign(t, vs);
+  };
+  const { Sj: Schema } = req("YG86"),
+    { $t: State } = req("f6KK"),
+    { Lz: View } = req("aRTe");
+  Object.assign(cache, {
+    MnjQ: {
+      vx: (d) =>
+        d.childCount === 1 &&
+        d.firstChild.type === d.type.schema.nodes.paragraph &&
+        !d.firstChild.content.size,
+    },
+    TYyY: { Gq: { getState: () => null } },
+    on57: { A: (a, b) => a + (b ? " " + b : "") },
+    jy3N: {
+      uW: class {
+        serializeFragment(f, o, el) {
+          return req("YG86").ZF.fromSchema(schema).serializeFragment(f, o, el);
+        }
+      },
+    },
+    s8i7: { z2: () => {} },
+    kL6e: {
+      Y: (d, str) => {
+        let s = d.createElement("span");
+        s.textContent = " ⇥ Tab";
+        return s;
+      },
+    },
+    svjy: { g: "locale" },
+    OMIV: { JW: "flag" },
+  });
+  const schema = new Schema({
+    nodes: {
+      doc: { content: "paragraph+" },
+      paragraph: {
+        content: "text*",
+        toDOM: () => ["p", 0],
+        parseDOM: [{ tag: "p" }],
+      },
+      text: { inline: true },
+    },
+  });
+  const pred = req("TBBz"),
+    placeholder = req("UwDf"),
+    scope = {
+      get: (k) =>
+        k === "locale"
+          ? { formatMessage: (m) => m.defaultMessage }
+          : k === "flag",
+      set() {},
+    };
+  let v,
+    starts = 0,
+    ctl = {
+      inlineMentionIconRegistry: { register() {}, unregister() {} },
+      state: { schema },
+      parsePromptText: (t) =>
+        schema.node("doc", null, [
+          schema.node("paragraph", null, t ? [schema.text(t)] : []),
+        ]),
+      getText: () => v.state.doc.textContent,
+    };
+  function setup(s) {
+    if (v) v.destroy();
+    let plugins = [
+      placeholder.$("输入消息"),
+      pred.jg(
+        scope,
+        ctl,
+        () => false,
+        () => {},
+      ),
+    ];
+    v = ctl.view = new View(document.getElementById("root"), {
+      state: State.create({ schema, plugins }),
+    });
+    v.focus();
+    if (s) v.dispatch(v.state.tr.setMeta(pred.k, { text: s }));
+    starts = 0;
+    v.dom.addEventListener("compositionstart", () => starts++, true);
+  }
+</script>

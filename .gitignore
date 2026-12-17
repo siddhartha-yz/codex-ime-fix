@@ -1,0 +1,6 @@
+__pycache__/
+*.asar*
+*.py[cod]
+node_modules/
+pm.js
+pm.css
