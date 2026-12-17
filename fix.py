@@ -246,9 +246,11 @@ def manage(root, action):
     return version + (': installed' if action == 'install' else ': restored') + '. Fully quit and reopen ChatGPT.'
 
 
-# APT runs a private, administrator-owned snapshot, never the mutable checkout.
+# Both package managers use an administrator-owned snapshot, never the checkout.
 HELPER = Path('/usr/local/lib/codex-ime-fix/fix.py')
 CONF = Path('/etc/apt/apt.conf.d/95codex-ime-fix')
+DPKG_CONF = Path('/etc/dpkg/dpkg.cfg.d/95codex-ime-fix')
+HOOKS = {'apt-hook': CONF, 'dpkg-hook': DPKG_CONF}
 STAMP = Path('/var/lib/codex-ime-fix/last.json')
 DPKG_DB = Path('/var/lib/dpkg')
 OWNER = 0
@@ -259,6 +261,21 @@ def hook_config():
     return (f'// Managed by codex-ime-fix. Remove with auto-disable.\n'
             f'DPkg::Post-Invoke {{ "/usr/bin/python3 -I -S -B {HELPER} apt-hook || true"; }};\n'
             ).encode()
+
+
+def dpkg_config():
+    # Local .deb installers may call dpkg -i directly, without APT post-invoke.
+    return (f'# Managed by codex-ime-fix. Remove with auto-disable.\n'
+            f'post-invoke=/usr/bin/python3 -I -S -B {HELPER} dpkg-hook || true\n'
+            ).encode()
+
+
+def local_dpkg_install():
+    # Never act on the host for a transaction targeting a different installation.
+    root = Path(os.environ.get('DPKG_ROOT') or '/')
+    return (os.environ.get('DPKG_HOOK_ACTION') in ('install', 'configure')
+            and root/'var/lib/dpkg' == DPKG_DB
+            and Path(os.environ.get('DPKG_ADMINDIR', '')) == DPKG_DB)
 
 
 def protected(path, directory=False):
@@ -299,11 +316,13 @@ def installed_copy():
 
 
 def check_managed():
-    for path in (HELPER, STAMP, CONF):
+    for path in (HELPER, STAMP, *HOOKS.values()):
         if os.path.lexists(path):
             check_path(path)
     if CONF.exists():
         require(CONF.read_bytes() == hook_config(), f'Unrecognized APT configuration: {CONF}')
+    if DPKG_CONF.exists():
+        require(DPKG_CONF.read_bytes() == dpkg_config(), f'Unrecognized dpkg configuration: {DPKG_CONF}')
     if HELPER.exists():
         require(HELPER.read_bytes().startswith(SIGNATURE), f'Unexpected helper: {HELPER}')
     if STAMP.exists():
@@ -364,43 +383,63 @@ def save_state(files, result, backup):
     atomic_write(STAMP, json.dumps(record).encode())
 
 
+def hook_status():
+    return ('APT: ' + ('enabled' if CONF.exists() else 'disabled') +
+            '\ndpkg: ' + ('enabled' if DPKG_CONF.exists() else 'disabled'))
+
+
+def auto_status():
+    check_managed()
+    if not any(p.exists() for p in HOOKS.values()):
+        return hook_status()
+    require(HELPER.exists(), 'Missing helper; run auto-enable again')
+    last = json.loads(STAMP.read_bytes()) if STAMP.exists() else {}
+    lines = [hook_status(), 'Last check: ' + last.get('result', 'not yet run')]
+    if not (RESOURCES/'webview.asar').exists():
+        lines.append('ChatGPT Desktop is not installed')
+    elif last.get('files') != current_package():
+        lines.append(f'Current: {app_version(RESOURCES)}: unchecked')
+        lines.append('Rerun auto-enable to check the current build and update both hooks')
+    elif not all(p.exists() for p in HOOKS.values()) or HELPER.read_bytes() != installed_copy():
+        lines.append('Rerun auto-enable to update the installed hooks and helper')
+    return '\n'.join(lines)
+
+
 def automation(action):
     if action == 'auto-status':
-        if not os.path.lexists(CONF):
-            return 'APT: disabled'
-        check_managed()
-        require(HELPER.exists(), 'Missing APT helper; run auto-enable again')
-        last = json.loads(STAMP.read_bytes()) if STAMP.exists() else {}
-        note = '' if HELPER.read_bytes() == installed_copy() else ' (different helper; rerun auto-enable to update)'
-        return f'APT: enabled{note}\nLast check: {last.get("result", "not yet run")}'
-    require(action in ('auto-enable', 'auto-disable', 'apt-hook'), 'Unknown APT action')
+        return auto_status()
+    require(action in ('auto-enable', 'auto-disable', *HOOKS), 'Unknown automation action')
+    if action == 'dpkg-hook' and not local_dpkg_install():
+        return ''
     require(os.geteuid() == OWNER, 'Use sudo for auto-enable and auto-disable')
     if action == 'auto-enable':
-        for directory in (HELPER.parent, STAMP.parent):
+        for directory in (HELPER.parent, STAMP.parent, DPKG_CONF.parent):
             check_directory(directory.parent)
             directory.mkdir(mode=0o755, exist_ok=True)
             check_directory(directory)
-    if action == 'auto-disable' and not any(os.path.lexists(p) for p in (CONF, HELPER, STAMP)):
-        return 'APT: disabled'
-    # Never leave APT waiting for an advisory lock held by another process.
+    if action == 'auto-disable' and not any(os.path.lexists(p) for p in (*HOOKS.values(), HELPER, STAMP)):
+        return hook_status()
+    # Never leave a package manager waiting for an advisory lock.
     check_path(CONF)
     lock = os.open(CONF.parent, os.O_RDONLY | os.O_DIRECTORY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         check_managed()
         if action == 'auto-disable':
+            DPKG_CONF.unlink(missing_ok=True)
             CONF.unlink(missing_ok=True)
             HELPER.unlink(missing_ok=True)
             STAMP.unlink(missing_ok=True)
-            return 'APT: disabled. The current patch and its backup are unchanged.'
-        if action == 'apt-hook':
-            if not CONF.exists() or not HELPER.exists():
+            return hook_status() + '\nThe current patch and its backup are unchanged.'
+        if action in HOOKS:
+            if not HOOKS[action].exists() or not HELPER.exists():
                 return ''
             return sync_package()
         result = sync_package(force=True)
         atomic_write(HELPER, installed_copy())
         atomic_write(CONF, hook_config())
-        return 'APT: enabled\n' + result
+        atomic_write(DPKG_CONF, dpkg_config())
+        return hook_status() + '\n' + result
     finally:
         os.close(lock)
 
@@ -408,19 +447,20 @@ def automation(action):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['status', 'install', 'restore', 'auto-enable',
-                                           'auto-disable', 'auto-status', 'apt-hook'])
+                                           'auto-disable', 'auto-status', *HOOKS])
     action = parser.parse_args().action
     try:
         if action in ('install', 'restore', 'status'):
             if action == 'restore':
-                require(not os.path.lexists(CONF), 'Run auto-disable before restoring')
+                require(not any(os.path.lexists(p) for p in HOOKS.values()),
+                        'Run auto-disable before restoring')
             result = manage(RESOURCES, action)
         else:
             result = automation(action)
         if result:
             print(result)
     except (OSError, ValueError, KeyError, TypeError, struct.error, subprocess.SubprocessError) as exc:
-        if action == 'apt-hook':
+        if action in HOOKS:
             print(f'codex-ime-fix: {exc}', file=sys.stderr)
             return
         sys.exit(f'Error: {exc}')
