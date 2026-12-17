@@ -1,4 +1,5 @@
 """Test the locally installed modules without writing to the application."""
+import argparse
 import mmap
 import os
 from pathlib import Path
@@ -24,7 +25,8 @@ def extract(archive, dest):
             return pos
 
         modules = []
-        for key in (b'rTVh', b'YG86', b'HLFh', b'f6KK', b'aRTe'):
+        view_key = b'dBFN' if data.find(b'dBFN:(function(') >= 0 else b'aRTe'
+        for key in (b'rTVh', b'YG86', b'HLFh', b'f6KK', view_key):
             start = locate(key + b':(function(')
             part = data[start:start+150000]
             end = re.search(rb'\}\),[\w$]{4}:\(function\(', part)
@@ -39,17 +41,40 @@ def extract(archive, dest):
         start = locate(b'.ProseMirror .placeholder:before{content:attr')
         end = locate(b'.ProseMirror .ProseMirror-selectednode', start, start+3000)
         pred = locate(b'.ProseMirror .placeholder:has([data-cumberbatch])')
-        stop = locate(b'.popcorn-paged', pred, pred+6000)
+        last = locate(b'.ProseMirror .cumberbatch-content>p:last-child', pred, pred+6000)
+        stop = locate(b'}', last, last+200) + 1
         (dest/'pm.css').write_bytes(data[start:end] + data[pred:stop])
 
 
-def check():
+def check_guards(archive, version):
+    with archive.open('rb') as stream:
+        _, _, member, offset, patched, _ = fix.read_member(stream, version)
+        stream.seek(offset)
+        data = stream.read(member['size'])
+    assert fix.adapt(patched) == (data, patched, True)
+    for case, modified in {
+        'duplicate marker': data + fix.MARKER,
+        'native handler': data.replace(b'compositionend:', b'compositionstart:()=>{},compositionend:'),
+        'changed IME guard': data.replace(b'229===t.keyCode', b'0===t.keyCode'),
+        'foreign patch': patched.replace(b'const imeStart=', b'const anotherStart='),
+    }.items():
+        try:
+            fix.adapt(modified)
+        except ValueError:
+            continue
+        raise AssertionError(f'Unexpectedly accepted {case}')
+    print('Duplicate, native handler, changed guard, foreign patch: rejected', flush=True)
+
+
+def check(resources):
     if os.geteuid() == 0:
         raise SystemExit('Run browser tests as an ordinary user.')
-    resources = fix.RESOURCES
+    version = fix.app_version(resources)
+    print(f'Testing {version}', flush=True)
     original = resources/'webview.asar'
-    if fix.manage(resources, 'status').endswith(': patched'):
-        original = resources/('webview.asar.before-ime-fix-' + fix.VERSION)
+    installed = fix.manage(resources, 'status').endswith(': patched')
+    if installed:
+        original = resources/('webview.asar.before-ime-fix-' + version)
     with tempfile.TemporaryDirectory(prefix='ime-regression-') as tmp:
         d = Path(tmp)
         archive = d/'webview.asar'
@@ -57,10 +82,13 @@ def check():
         shutil.copyfile(resources/'linux-package-metadata.json', d/'linux-package-metadata.json')
         shutil.copyfile(HERE/'fixture.html', d/'fixture.html')
         assert fix.manage(d, 'status').endswith(': original')
+        check_guards(archive, version)
         for mode in ('original', 'patched'):
             if mode == 'patched':
                 fix.manage(d, 'install')
                 assert fix.manage(d, 'install').endswith(': patched')
+                if installed:
+                    assert fix.same_file(archive, resources/'webview.asar'), 'Cannot recreate existing patch'
             extract(archive, d)
             subprocess.run(['node', HERE/'browser.cjs', mode], cwd=d, check=True)
         fix.manage(d, 'restore')
@@ -69,4 +97,7 @@ def check():
 
 
 if __name__ == '__main__':
-    check()
+    parser = argparse.ArgumentParser()
+    parser.add_argument('resources', nargs='?', type=Path, default=fix.RESOURCES,
+                        help='Resources directory of the installed or unpacked desktop app')
+    check(parser.parse_args().resources)

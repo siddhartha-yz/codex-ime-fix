@@ -43,9 +43,12 @@
     for (let k in gs) Object.defineProperty(t, k, { get: gs[k] });
     Object.assign(t, vs);
   };
-  const { Sj: Schema } = req("YG86"),
-    { $t: State } = req("f6KK"),
-    { Lz: View } = req("aRTe");
+  // The two tested releases use different minified export names.
+  const model = req("YG86");
+  const Schema = model.Sj ?? model.z;
+  const Serializer = model.ZF ?? model.Z;
+  const State = req("f6KK").$t ?? req("f6KK").$;
+  const View = modules.dBFN ? req("dBFN").L : req("aRTe").Lz;
   Object.assign(cache, {
     MnjQ: {
       vx: (d) =>
@@ -58,7 +61,7 @@
     jy3N: {
       uW: class {
         serializeFragment(f, o, el) {
-          return req("YG86").ZF.fromSchema(schema).serializeFragment(f, o, el);
+          return Serializer.fromSchema(schema).serializeFragment(f, o, el);
         }
       },
     },
@@ -73,6 +76,12 @@
     svjy: { g: "locale" },
     OMIV: { JW: "flag" },
   });
+  cache.MnjQ.v = cache.MnjQ.vx;
+  cache.TYyY.G = cache.TYyY.Gq;
+  cache.jy3N.u = cache.jy3N.uW;
+  cache.s8i7.z = cache.s8i7.z2;
+  cache.OMIV.J = cache.OMIV.JW;
+  cache.Nyyv = { w: () => false };
   const schema = new Schema({
     nodes: {
       doc: { content: "paragraph+" },
@@ -93,6 +102,8 @@
           : k === "flag",
       set() {},
     };
+  const visible = pred.IE ?? pred.I;
+  const predictionPlugin = pred.jg ?? pred.j;
   let v,
     starts = 0,
     ctl = {
@@ -108,7 +119,7 @@
     if (v) v.destroy();
     let plugins = [
       placeholder.$("输入消息"),
-      pred.jg(
+      predictionPlugin(
         scope,
         ctl,
         () => false,

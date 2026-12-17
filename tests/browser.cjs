@@ -16,7 +16,7 @@ async function test(browser) {
       doc: v.state.doc.textContent,
       dom: v.dom.outerHTML,
       composing: v.composing,
-      pred: pred.IE(v),
+      pred: visible(v),
       starts,
     }));
   const key = (key, code) =>
